@@ -1,9 +1,12 @@
 // No Updates (freeze only) for Levi Launcher - Minecraft Bedrock 1.26.66.01 (arm64)
-// Freezes block events (queued ticks, random ticks, redstone updates, block
-// place handlers). SEL / DEL / FILL / HUD were removed.
-// kTargets: the 165 handlers of 26.52.3 were remapped to 26.66 by RTTI type
-// name (FrostedIceBlock was renamed CrackingIceBlock). Each address is still
-// verified against kExpected at load time.
+// Single module. Freezes block events: queued ticks, random ticks, redstone
+// updates, block-state-change propagation and the onPlace handlers that only
+// schedule/propagate updates (water, redstone, plants, fire-less physics...).
+// Handlers with their own gameplay function (double chest, bed, banner, skull,
+// portals, golem pumpkins, block entities...) are listed with on=false and are
+// NOT hooked, so placing them never breaks.
+// All addresses were mapped from 26.52.3 / found in 26.66 by RTTI type name and
+// are verified against kExpected at load time.
 #include <pl/Mod.hpp>
 #include <pl/ModMenu.hpp>
 #include <pl/memory/Hook.hpp>
@@ -24,6 +27,7 @@ namespace {
 struct Target {
   uintptr_t rva; // operator() thunk of a block event handler
   int group;
+  bool on = true; // false = handler kept untouched (has its own function)
 };
 
 constexpr Target kTargets[] = {
@@ -60,6 +64,80 @@ constexpr Target kTargets[] = {
     {0x11006414,2}, {0x11006574,2}, {0x11006624,2}, {0x11006ebc,2}, {0x110070cc,2},
     {0x1100717c,2}, {0x10feccfc,2}, {0x11018df0,2}, {0x110190ec,2}, {0x11019bac,2},
     {0x11019c5c,2}, {0x11019dbc,2}, {0x11003798,2}, {0x110038f8,2}, {0x11005ff4,2},
+    // ---- added for 1.26.66: onPlace handlers (65) + new tick/state handlers
+    // on=true  -> frozen with the rest. on=false -> left alone on purpose.
+    {0x10a20594,0,true}, // BlockPlace BambooStalkBlock: agenda crescimento/queda do bambu
+    {0x10a207a4,0,false}, // BlockPlace BannerBlock: cria dados do bloco-entidade (padrao do estandarte)
+    {0x10a20b78,0,true}, // BlockPlace BaseRailBlock: conecta/curva trilhos e checa energia
+    {0x10a20f98,0,false}, // BlockPlace BedBlock: cria a outra metade da cama (cabeca/pes)
+    {0x10a0dcc4,0,true}, // BlockPlace BigDripleafBlock: agenda tick de inclinacao
+    {0x10879e74,0,false}, // BlockPlace BlockComponentEventSubscriber: componente generico de blocos de add-on
+    {0x109ec2d8,0,false}, // BlockPlace BorderBlock: bloco de borda do mundo
+    {0x109180d8,0,true}, // BlockPlace BubbleColumnBlock: agenda tick da coluna de bolhas
+    {0x109182e8,0,true}, // BlockPlace ButtonBlock: agenda tick/estado de redstone
+    {0x109187b8,0,false}, // BlockPlace CampfireBlock: inicializa bloco-entidade (itens cozinhando)
+    {0x10918bd8,0,false}, // BlockPlace CauldronBlock: inicializa bloco-entidade/conteudo do caldeirao
+    {0x10918e98,0,true}, // BlockPlace CaveVinesBlock: agenda crescimento das trepadeiras
+    {0x10919208,0,false}, // BlockPlace ChemicalHeatBlock: bloco da edicao Educacao; funcao propria
+    {0x108fdc38,0,false}, // BlockPlace ChestBlock: une bau duplo (pareamento)
+    {0x108fe3c8,0,true}, // BlockPlace ComparatorBlock: recalcula sinal/agenda tick de redstone
+    {0x108fe738,0,false}, // BlockPlace ComposterBlock: inicializa nivel do composteiro
+    {0x108ffda8,0,true}, // BlockPlace CoralBlock: agenda morte do coral fora d'agua
+    {0x108e89a4,0,true}, // BlockPlace CoralFan: agenda morte do leque fora d'agua
+    {0x108e8a54,0,true}, // BlockPlace CoralFanHang: agenda morte do leque na parede
+    {0x108e8b04,0,true}, // BlockPlace CoralPlantBlock: agenda morte do coral fora d'agua
+    {0x108c34d4,0,true}, // BlockPlace CrackingIceBlock: agenda derretimento do gelo
+    {0x108e9498,0,false}, // BlockPlace CreakingHeartBlock: coracao do creaking: pode gerar mob
+    {0x108ea708,0,false}, // BlockPlace DaylightDetectorBlock: registra bloco-entidade do sensor
+    {0x108d8744,0,false}, // BlockPlace DoublePlantBaseBlock: pode criar a metade superior da planta
+    {0x108d913c,0,true}, // BlockPlace DriedGhastBlock: agenda hidratacao
+    {0x108d981c,0,true}, // BlockPlace FenceGateBlock: atualiza estado aberto/in_wall por redstone
+    {0x108c24b4,0,false}, // BlockPlace FireBlock: fogo acende portal do Nether (trySpawnPortal)
+    {0x108c3374,0,true}, // BlockPlace FrogSpawnBlock: agenda eclosao
+    {0x108b1ec0,0,false}, // BlockPlace ItemFrameBlock: inicializa bloco-entidade do quadro
+    {0x108b2180,0,false}, // BlockPlace JukeboxBlock: inicializa bloco-entidade do toca-discos
+    {0x108b22e0,0,true}, // BlockPlace KelpBlock: agenda crescimento
+    {0x108b2700,0,false}, // BlockPlace LecternBlock: inicializa bloco-entidade do atril
+    {0x108b2d74,0,true}, // BlockPlace LightningRodBlock: estado de energia
+    {0x1088cae4,0,true}, // BlockPlace ObserverBlock: agenda pulso do observador
+    {0x1088ccf4,0,true}, // BlockPlace PaleHangingMossBlock: agenda crescimento
+    {0x1088d114,0,true}, // BlockPlace PistonBlock: checa se deve estender (redstone)
+    {0x1088d3d4,0,false}, // BlockPlace PortalBlock: portal do Nether: validacao do portal
+    {0x1087a470,0,false}, // BlockPlace PotentSulfurBlock: bloco novo da 26.66; funcao desconhecida
+    {0x1087a908,0,false}, // BlockPlace PumpkinBlock: monta golem de neve/ferro
+    {0x1087ab18,0,true}, // BlockPlace RedStoneWireBlock: recalcula energia/conexoes do fio
+    {0x1087afd0,0,true}, // BlockPlace RedstoneTorchBlock: agenda tick e atualiza vizinhos
+    {0x1087b4b4,0,true}, // BlockPlace RepeaterBlock: agenda tick de redstone
+    {0x110187a8,0,false}, // BlockPlace RespawnAnchorBlock: ancora de respawn: estado/carga
+    {0x11018a68,0,true}, // BlockPlace ScaffoldingBlock: agenda checagem de queda
+    {0xe75e620,0,false}, // BlockPlace ScriptBlockCustomComponentsRegistry: blocos de add-on (scripts proprios)
+    {0x11018d40,0,false}, // BlockPlace SculkSensorBlock: registra ouvinte de vibracao
+    {0x11019afc,0,true}, // BlockPlace SeaPickleBlock: agenda checagem de agua
+    {0x11019d0c,0,true}, // BlockPlace SeagrassBlock: agenda checagem de agua
+    {0x11005dd4,0,false}, // BlockPlace SkullBlock: bloco-entidade da cabeca; wither/golem
+    {0x11005f44,0,true}, // BlockPlace SmallDripleafBlock: agenda tick
+    {0x11006204,0,true}, // BlockPlace SnifferEggBlock: agenda eclosao
+    {0x11006364,0,false}, // BlockPlace SoulFireBlock: derivado do fogo (portal/placa de queima)
+    {0x110064c4,0,true}, // BlockPlace SoulSandBlock: agenda coluna de bolhas
+    {0x1100701c,0,true}, // BlockPlace SpongeBlock: absorve agua ao colocar
+    {0x10fece5c,0,false}, // BlockPlace StrawBed: bloco novo da 26.66; funcao desconhecida
+    {0x10fed48c,0,true}, // BlockPlace TargetBlock: estado de energia
+    {0x10feeb28,0,true}, // BlockPlace TopSnowBlock: agenda checagem de neve
+    {0x10fb90e4,0,true}, // BlockPlace TorchBlock: agenda checagem de suporte
+    {0x10fb9194,0,true}, // BlockPlace TrapDoorBlock: atualiza estado aberto por redstone
+    {0x10fb92f4,0,true}, // BlockPlace TripWireBlock: atualiza estado do fio
+    {0x10fb9454,0,true}, // BlockPlace TripWireHookBlock: atualiza estado do gancho
+    {0x10fb95b4,0,true}, // BlockPlace TurtleEggBlock: agenda eclosao
+    {0x10fb97c4,0,true}, // BlockPlace TwistingVinesBlock: agenda crescimento
+    {0x10fc1f50,0,false}, // BlockPlace WallBlock: conexoes visuais do muro
+    {0x10f88ac0,0,true}, // BlockPlace WeepingVinesBlock: agenda crescimento
+    {0x11006e0c,2,true}, // BlockQueuedTick SpeleothemBlock: estalactite/estalagmite: queda e crescimento
+    {0x108d8f2c,2,true}, // BlockRandomTick DoubleSaplingBlock: crescimento de muda dupla
+    {0x10a20d88,1,true}, // BlockStateChange BaseRailBlock: propagacao de energia nos trilhos
+    {0x108fe688,1,true}, // BlockStateChange ComparatorBlock: propagacao do comparador
+    {0x1088cc44,1,true}, // BlockStateChange ObserverBlock: propagacao do observador
+    {0x1088d274,1,false}, // BlockStateChange PistonBlock: pode sincronizar o braco do piston
+    {0x1087c41c,1,true}, // BlockStateChange RepeaterBlock: propagacao do repetidor
 };
 constexpr size_t kCount = sizeof(kTargets) / sizeof(kTargets[0]);
 
@@ -186,8 +264,12 @@ public:
       gFrozen[i].store(savedOn);
 
     static const auto detours = makeDetours(std::make_index_sequence<kCount>{});
-    int ok = 0, bad = 0;
+    int ok = 0, bad = 0, kept = 0;
     for (size_t i = 0; i < kCount; ++i) {
+      if (!kTargets[i].on) {
+        ++kept;
+        continue;
+      }
       auto *addr = reinterpret_cast<void *>(base + kTargets[i].rva);
       if (std::memcmp(addr, kExpected, sizeof(kExpected)) != 0) {
         ++bad;
@@ -201,8 +283,9 @@ public:
       else
         ++bad;
     }
-    log.info("{}/{} hooks installed ({} skipped)", ok, static_cast<int>(kCount),
-             bad);
+    log.info("{} hooks installed, {} failed verification, {} kept untouched "
+             "by design (of {})",
+             ok, bad, kept, static_cast<int>(kCount));
     if (ok == 0)
       return false;
 
