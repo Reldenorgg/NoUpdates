@@ -1,12 +1,13 @@
-// No Updates (freeze only) for Levi Launcher - Minecraft Bedrock 1.26.66.01 (arm64)
-// Single module. Freezes block events: queued ticks, random ticks, redstone
-// updates, block-state-change propagation and the onPlace handlers that only
-// schedule/propagate updates (water, redstone, plants, fire-less physics...).
+// No Updates + Placement force for Levi Launcher - Minecraft Bedrock 1.26.66.01 (arm64)
+// Two separate modules in one mod:
+//  * No Updates      : freezes block events (ticks, redstone, onPlace handlers...)
+//  * Placement force : extends the interaction reach (place / break / use) by
+//                      overriding GameMode::getPickRange (vtable slot 11).
 // Handlers with their own gameplay function (double chest, bed, banner, skull,
 // portals, golem pumpkins, block entities...) are listed with on=false and are
 // NOT hooked, so placing them never breaks.
-// All addresses were mapped from 26.52.3 / found in 26.66 by RTTI type name and
-// are verified against kExpected at load time.
+// Addresses were mapped from 26.52.3 / found in 26.66 by RTTI type name and are
+// verified against expected bytes at load time.
 #include <pl/Mod.hpp>
 #include <pl/ModMenu.hpp>
 #include <pl/memory/Hook.hpp>
@@ -228,11 +229,46 @@ void saveState(bool on) {
   f << (on ? '1' : '0');
 }
 
+constexpr const char *kPfId = "placement_force.main";
+// GameMode::getPickRange(InputMode const&, bool) -> float, vtable slot 11.
+// Identical bytes in 26.52.3 and 26.66.
+constexpr uintptr_t kPickRva = 0x100a12e0;
+constexpr unsigned char kPickHead[16] = {0x28, 0x00, 0x40, 0xb9, 0x1f, 0x05,
+                                         0x00, 0x71, 0xe0, 0x00, 0x00, 0x54,
+                                         0x1f, 0x0d, 0x00, 0x71};
+constexpr float kReach = 100.0f; // blocks
+std::atomic<bool> gPf{false};
+using PickFn = float (*)(void *, void *, bool);
+PickFn gPickOrig = nullptr;
+float pickDetour(void *gm, void *mode, bool vr) {
+  if (gPf.load(std::memory_order_relaxed))
+    return kReach;
+  return gPickOrig(gm, mode, vr);
+}
+bool loadPf() {
+  std::string d = filesDir();
+  if (d.empty())
+    return false;
+  std::ifstream f(d + "placement_force.state");
+  char c = '0';
+  f >> c;
+  return c == '1';
+}
+void savePf(bool on) {
+  std::string d = filesDir();
+  if (d.empty())
+    return;
+  std::ofstream f(d + "placement_force.state", std::ios::trunc);
+  f << (on ? '1' : '0');
+}
 void onToggle(std::string_view id, bool enabled) {
   if (id == kModuleId) {
     for (int i = 0; i < 3; ++i)
       gFrozen[i].store(enabled);
     saveState(enabled);
+  } else if (id == kPfId) {
+    gPf.store(enabled);
+    savePf(enabled);
   }
 }
 
@@ -286,22 +322,52 @@ public:
     log.info("{} hooks installed, {} failed verification, {} kept untouched "
              "by design (of {})",
              ok, bad, kept, static_cast<int>(kCount));
-    if (ok == 0)
-      return false;
+    // ---- Placement force: reach override
+    bool pickOk = false;
+    {
+      auto *addr = reinterpret_cast<void *>(base + kPickRva);
+      if (std::memcmp(addr, kPickHead, sizeof(kPickHead)) == 0) {
+        mPickHook = pl::memory::HookHandle(
+            addr, reinterpret_cast<void *>(&pickDetour),
+            reinterpret_cast<void **>(&gPickOrig),
+            pl::memory::HookPriority::Normal);
+        pickOk = mPickHook.installed();
+      }
+      log.info("Placement force reach hook: {}", pickOk ? "ok" : "FAILED");
+    }
 
-    return pl::modmenu::ModuleBuilder(kModuleId, "No Updates")
-        .modId(mSelf.getId())
-        .description("Freezes block updates: sand, gravel, water, "
-                     "lava, redstone, plants, fire, ladders...")
-        .defaultEnabled(savedOn)
-        .onToggle(onToggle)
-        .registerModule();
+    bool registered = false;
+    if (ok > 0) {
+      registered |= pl::modmenu::ModuleBuilder(kModuleId, "No Updates")
+                        .modId(mSelf.getId())
+                        .description("Freezes block updates: sand, gravel, "
+                                     "water, lava, redstone, plants, fire, "
+                                     "ladders...")
+                        .defaultEnabled(savedOn)
+                        .onToggle(onToggle)
+                        .registerModule();
+    }
+    if (pickOk) {
+      const bool pfOn = loadPf();
+      gPf.store(pfOn);
+      registered |= pl::modmenu::ModuleBuilder(kPfId, "Placement force")
+                        .modId(mSelf.getId())
+                        .description("Extends your reach (place, break, "
+                                     "interact) up to 100 blocks.")
+                        .defaultEnabled(pfOn)
+                        .onToggle(onToggle)
+                        .registerModule();
+    }
+    return registered;
   }
 
   bool disable() {
     for (int i = 0; i < 3; ++i)
       gFrozen[i].store(false);
+    gPf.store(false);
     pl::modmenu::unregisterModule(kModuleId);
+    pl::modmenu::unregisterModule(kPfId);
+    mPickHook.reset();
     for (auto &h : mHooks)
       h.reset();
     return true;
@@ -312,6 +378,7 @@ public:
 private:
   ll::mod::NativeMod &mSelf;
   std::array<pl::memory::HookHandle, kCount> mHooks;
+  pl::memory::HookHandle mPickHook;
 };
 
 PL_REGISTER_MOD(NoUpdatesMod, NoUpdatesMod::instance())
