@@ -282,6 +282,26 @@ using Fn = uintptr_t (*)(void *, void *, void *, void *, void *, void *,
 std::atomic<bool> gFrozen[3];
 Fn gOrig[kCount]{};
 
+// Cushions are entities: UpdateCushionSurvivalSystem removes them when their
+// support is gone. Both of its entry points are skipped while frozen.
+struct CushionTarget {
+  uintptr_t rva;
+  unsigned char expected[16];
+};
+constexpr CushionTarget kCushion[] = {
+    {0x0c524020, {0xff, 0x43, 0x02, 0xd1, 0xfd, 0x7b, 0x06, 0xa9, 0xf5, 0x3b, 0x00, 0xf9, 0xf4, 0x4f, 0x08, 0xa9}},
+    {0x0c5241c8, {0xff, 0xc3, 0x01, 0xd1, 0xfd, 0x7b, 0x04, 0xa9, 0xf6, 0x57, 0x05, 0xa9, 0xf4, 0x4f, 0x06, 0xa9}},
+};
+Fn gCushionOrig[2]{};
+
+template <size_t I>
+uintptr_t cushionDetour(void *a, void *b, void *c, void *d, void *e, void *f,
+                        void *g, void *h) {
+  if (gFrozen[0].load(std::memory_order_relaxed))
+    return 0;
+  return gCushionOrig[I](a, b, c, d, e, f, g, h);
+}
+
 template <size_t I>
 uintptr_t detour(void *a, void *b, void *c, void *d, void *e, void *f,
                  void *g, void *h) {
@@ -412,6 +432,21 @@ public:
       else
         ++bad;
     }
+    void *cushionDetours[] = {reinterpret_cast<void *>(&cushionDetour<0>),
+                              reinterpret_cast<void *>(&cushionDetour<1>)};
+    int cushion = 0;
+    for (size_t i = 0; i < 2; ++i) {
+      auto *addr = reinterpret_cast<void *>(base + kCushion[i].rva);
+      if (std::memcmp(addr, kCushion[i].expected, 16) != 0)
+        continue;
+      mCushionHooks[i] = pl::memory::HookHandle(
+          addr, cushionDetours[i],
+          reinterpret_cast<void **>(&gCushionOrig[i]),
+          pl::memory::HookPriority::Normal);
+      if (mCushionHooks[i].installed())
+        ++cushion;
+    }
+    log.info("cushion hooks installed: {} of 2", cushion);
     log.info("{} hooks installed, {} failed verification, {} kept untouched "
              "by design (of {})",
              ok, bad, kept, static_cast<int>(kCount));
@@ -420,7 +455,7 @@ public:
     return pl::modmenu::ModuleBuilder(kModuleId, "No Updates")
         .modId(mSelf.getId())
         .description("Freezes block updates: sand, gravel, water, lava, "
-                     "redstone, plants, fire, ladders...")
+                     "redstone, plants, fire, ladders, cushions...")
         .defaultEnabled(savedOn)
         .onToggle(onToggle)
         .registerModule();
@@ -432,6 +467,8 @@ public:
     pl::modmenu::unregisterModule(kModuleId);
     for (auto &h : mHooks)
       h.reset();
+    for (auto &h : mCushionHooks)
+      h.reset();
     return true;
   }
 
@@ -440,6 +477,7 @@ public:
 private:
   ll::mod::NativeMod &mSelf;
   std::array<pl::memory::HookHandle, kCount> mHooks;
+  std::array<pl::memory::HookHandle, 2> mCushionHooks;
 };
 
 PL_REGISTER_MOD(NoUpdatesMod, NoUpdatesMod::instance())
